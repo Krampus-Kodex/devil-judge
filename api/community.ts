@@ -57,13 +57,32 @@ export const deleteChatMessage = api<{ authorization?: Header<"Authorization">; 
   }
 );
 
-interface BannedPersonRow { id: string; full_name: string; associated_group_name: string; photo_url: string; incident_event: string; ban_reason: string; incident_source: string; created_by_user_id: string; created_at: Date | string; updated_at: Date | string; }
-function mapBannedPerson(row: BannedPersonRow): BannedPerson {
-  return { id: row.id, fullName: row.full_name, associatedGroupName: row.associated_group_name, photoUrl: row.photo_url || undefined, incidentEvent: row.incident_event, banReason: row.ban_reason, incidentSource: row.incident_source, createdByUserId: row.created_by_user_id, createdAt: toIso(row.created_at), updatedAt: toIso(row.updated_at) };
-}
-
-export const listBannedPersons = api<void, { bannedPersons: BannedPerson[] }>(
+export const listBannedPersons = api<AuthHeaderOnly, { bannedPersons: BannedPerson[] }>(
   { expose: true, method: "GET", path: "/api/banned-persons" },
+  async ({ authorization }) => {
+    try {
+      const { userRow } = await requireSession(authorization);
+      const isOrganizer = userRow.role === "super_admin" || userRow.role === "organizer";
+      const hasOwnRun = await db.queryRow<{ id: string }>`
+        SELECT id FROM krampus_runs
+        WHERE organizer_user_id = ${userRow.id}
+           OR (organizer_group_id <> '' AND organizer_group_id = ${userRow.group_id})
+        LIMIT 1
+      `;
+      if (!isOrganizer && !hasOwnRun) {
+        return { bannedPersons: [] };
+      }
+      const bannedPersons: BannedPerson[] = [];
+      for await (const row of db.query<BannedPersonRow>`SELECT * FROM banned_persons ORDER BY created_at DESC`) {
+        bannedPersons.push(mapBannedPerson(row));
+      }
+      return { bannedPersons };
+    } catch {
+      return { bannedPersons: [] };
+    }
+  }
+);
+
   async () => {
     const bannedPersons: BannedPerson[] = [];
     for await (const row of db.query<BannedPersonRow>`SELECT * FROM banned_persons ORDER BY created_at DESC`) bannedPersons.push(mapBannedPerson(row));
