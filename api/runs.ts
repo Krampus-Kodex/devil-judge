@@ -50,27 +50,48 @@ export const listRuns = api<void, { runs: KrampusRun[] }>(
   }
 );
 
-export const createRun = api<{ authorization?: Header<"Authorization">; title: string; dateTime: string; country: string; city: string; district: string; federalState: string; lat: number; lng: number; streetOrVenue: string; description: string; organizerBirthDate: string; eventCategory?: string; }, { run: KrampusRun }>(
+export const createRun = api<{
+  authorization?: Header<"Authorization">; title?: string; dateTime?: string; country?: string; city?: string;
+  district?: string; federalState?: string; lat?: number; lng?: number; streetOrVenue?: string;
+  description?: string; organizerBirthDate?: string; eventCategory?: string;
+}, { run: KrampusRun }>(
   { expose: true, method: "POST", path: "/api/runs" },
   async (req) => {
     const { userRow } = await requireSession(req.authorization);
     const currentUser = requireCompletedUser(userRow);
+    const isJudgeOrMod = currentUser.role === "super_admin" || currentUser.role === "co_judge";
+
     if (currentUser.role === "member") throw APIError.permissionDenied("Normale Mitglieder können keine eigenen Läufe anlegen.");
     if (currentUser.autoLocked) throw APIError.permissionDenied("Konto durch JUDGE-Auto-Schutz gesperrt.");
-    if (!isAdult18Plus(req.organizerBirthDate)) throw APIError.invalidArgument("Mindestalter ist 18 Jahre.");
-    assertValidBrauchtumEvent(req.title, req.description, req.eventCategory);
-    let organizerName = currentUser.displayName;
-    if (currentUser.groupId) {
+
+    const title = (req.title ?? "").trim() || (isJudgeOrMod ? "Krampus- / Perchtenlauf" : "");
+    const dateTime = (req.dateTime ?? "").trim() || (isJudgeOrMod ? new Date().toISOString().slice(0, 16) : "");
+    const city = (req.city ?? "").trim() || (isJudgeOrMod ? "Ort folgt" : "");
+
+    if (!isJudgeOrMod) {
+      if (!isAdult18Plus(req.organizerBirthDate ?? "")) throw APIError.invalidArgument("Mindestalter ist 18 Jahre.");
+      if (!title || !dateTime || !city) throw APIError.invalidArgument("Titel, Datum/Uhrzeit und Ort sind Pflichtfelder.");
+    }
+    assertValidBrauchtumEvent(title, req.description ?? "", req.eventCategory);
+
+    let organizerName = isJudgeOrMod ? "JUDGE" : currentUser.displayName;
+    if (!isJudgeOrMod && currentUser.groupId) {
       const grp = await fetchGroupById(currentUser.groupId);
       if (grp?.moderation.status === "banned") throw APIError.permissionDenied("Gesperrte Gruppen können keine Läufe anlegen.");
       if (grp) organizerName = grp.name;
     }
+
     const id = newId("run");
     const category = (req.eventCategory || "Krampuslauf").trim().slice(0, 80);
-    await db.exec`INSERT INTO krampus_runs (id, title, date_time, country, city, district, federal_state, lat, lng, street_or_venue, description, organizer_user_id, organizer_name, organizer_group_id, organizer_birth_date, event_category) VALUES (${id}, ${req.title.trim().slice(0, 160)}, ${req.dateTime.slice(0, 64)}, ${(req.country || "Österreich").trim().slice(0, 80)}, ${req.city.trim().slice(0, 100)}, ${req.district.trim().slice(0, 100)}, ${req.federalState.trim().slice(0, 100)}, ${Number.isFinite(req.lat) ? req.lat : 47.5162}, ${Number.isFinite(req.lng) ? req.lng : 14.5501}, ${req.streetOrVenue.trim().slice(0, 200)}, ${req.description.trim().slice(0, 2000)}, ${currentUser.id}, ${organizerName}, ${currentUser.groupId ?? ""}, ${req.organizerBirthDate}, ${category})`;
-    if (currentUser.groupId) await db.exec`INSERT INTO run_participants (run_id, group_id) VALUES (${id}, ${currentUser.groupId}) ON CONFLICT DO NOTHING`;
+    await db.exec`
+      INSERT INTO krampus_runs (id, title, date_time, country, city, district, federal_state, lat, lng, street_or_venue, description, organizer_user_id, organizer_name, organizer_group_id, organizer_birth_date, event_category)
+      VALUES (${id}, ${title.slice(0, 160)}, ${dateTime.slice(0, 64)}, ${(req.country || "Österreich").trim().slice(0, 80)}, ${city.slice(0, 100)}, ${(req.district ?? "").trim().slice(0, 100)}, ${(req.federalState ?? "").trim().slice(0, 100)}, ${Number.isFinite(req.lat) ? Number(req.lat) : 47.5162}, ${Number.isFinite(req.lng) ? Number(req.lng) : 14.5501}, ${(req.streetOrVenue ?? "").trim().slice(0, 200)}, ${(req.description ?? "").trim().slice(0, 2000)}, ${currentUser.id}, ${organizerName}, ${isJudgeOrMod ? "" : (currentUser.groupId ?? "")}, ${isJudgeOrMod ? "1980-01-01" : (req.organizerBirthDate ?? "")}, ${category})
+    `;
+    if (!isJudgeOrMod && currentUser.groupId) {
+      await db.exec`INSERT INTO run_participants (run_id, group_id) VALUES (${id}, ${currentUser.groupId}) ON CONFLICT DO NOTHING`;
+    }
     const row = await db.queryRow<RunRow>`SELECT * FROM krampus_runs WHERE id = ${id}`;
-    return { run: mapRun(row!, currentUser.groupId ? [currentUser.groupId] : []) };
+    return { run: mapRun(row!, !isJudgeOrMod && currentUser.groupId ? [currentUser.groupId] : []) };
   }
 );
 
