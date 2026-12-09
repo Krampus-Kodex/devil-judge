@@ -100,12 +100,19 @@ export async function createSession(userId: string): Promise<string> {
 
 export async function requireSession(authorization?: string): Promise<{ userRow: UserRow; tokenHash: string }> {
   if (!authorization || !authorization.startsWith("Bearer ")) throw APIError.unauthenticated("Bitte melde dich zuerst an.");
-  const rawToken = authorization.slice("Bearer ".length).trim();
-  if (!rawToken) throw APIError.unauthenticated("Ungültiges Sitzungs-Token.");
-  const tokenHash = hashToken(rawToken);
-  const session = await db.queryRow<{ user_id: string }>`SELECT user_id FROM user_sessions WHERE token_hash = ${tokenHash} AND expires_at > NOW()`;
-  if (!session) throw APIError.unauthenticated("Sitzung abgelaufen. Bitte erneut anmelden.");
-  const userRow = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${session.user_id}`;
+  export function requireJudge(userRow: UserRow): AppUser {
+  const appUser = requireCompletedUser(userRow);
+  if (appUser.role !== "super_admin") throw APIError.permissionDenied("Nur der oberste JUDGE hat diese Berechtigung.");
+  return appUser;
+}
+
+export function requireModerator(userRow: UserRow): AppUser {
+  const appUser = requireCompletedUser(userRow);
+  if (appUser.role !== "super_admin" && appUser.role !== "co_judge") {
+    throw APIError.permissionDenied("Keine Moderator-Berechtigung.");
+  }
+  return appUser;
+}
   if (!userRow) throw APIError.unauthenticated("Benutzerkonto wurde nicht gefunden.");
   return { userRow, tokenHash };
 }
