@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "dependencies": {
-    "encore.dev": "latest"
+    "encore.dev": "latest",
+    "@types/node": "^22.0.0"
   }
 }
