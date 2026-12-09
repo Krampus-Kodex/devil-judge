@@ -6,12 +6,14 @@ export function mapMember(row: MemberRow): GroupMember {
   return { id: row.id, displayName: row.display_name, clubRole: row.club_role, runRole: row.run_role, isUnder18: row.is_under_18, photoUrl: row.photo_url || undefined, consentConfirmed: true, addedAt: toIso(row.added_at) };
 }
 
-export function mapGroup(row: GroupRow, members: GroupMember[]): KrampusGroup {
+export function mapGroup(row: GroupRow & { current_year_group_photo_url?: string; current_year_photo_year?: number }, members: GroupMember[]): KrampusGroup & { currentYearGroupPhotoUrl?: string; currentYearPhotoYear?: number } {
   return {
     id: row.id, name: row.name, country: row.country || "Österreich", originCity: row.origin_city,
     originDistrict: row.origin_district, federalState: row.federal_state, foundedYear: row.founded_year,
     lat: row.lat, lng: row.lng, description: row.description, leaderName: row.leader_name,
     logoUrl: row.logo_url || undefined, bannerUrl: row.banner_url || undefined, ownerUserId: row.owner_user_id, members,
+    currentYearGroupPhotoUrl: row.current_year_group_photo_url || undefined,
+    currentYearPhotoYear: row.current_year_photo_year || 2026,
     moderation: { status: (row.mod_status || "clean") as ModerationStatus, incidentEvent: row.mod_incident_event || "", incidentDescription: row.mod_incident_description || "", incidentSource: row.mod_incident_source || "", updatedAt: row.mod_updated_at || toIso(row.created_at), updatedBy: row.mod_updated_by || "SYSTEM" },
     createdAt: toIso(row.created_at),
   };
@@ -26,10 +28,10 @@ export async function fetchGroupById(groupId: string): Promise<KrampusGroup | nu
 }
 
 export const completeRegistration = api<{
-  authorization?: Header<"Authorization">; role: "organizer" | "group"; displayName: string; birthDate: string;
-  groupName?: string; country?: string; originCity?: string; originDistrict?: string; federalState?: string;
-  foundedYear?: number; description?: string; logoUrl?: string; bannerUrl?: string; lat?: number; lng?: number;
-}, { user: AppUser; group?: KrampusGroup }>(
+  authorization?: Header<"Authorization">; role: "organizer" | "group" | "member"; displayName: string; birthDate: string;
+  memberFunction?: string; groupName?: string; country?: string; originCity?: string; originDistrict?: string; federalState?: string;
+  foundedYear?: number; description?: string; logoUrl?: string; bannerUrl?: string; currentYearGroupPhotoUrl?: string; lat?: number; lng?: number;
+}, { user: AppUser & { memberFunction?: string }; group?: KrampusGroup }>(
   { expose: true, method: "POST", path: "/api/users/complete-registration" },
   async (req) => {
     const { userRow } = await requireSession(req.authorization);
@@ -41,22 +43,30 @@ export const completeRegistration = api<{
       const updated = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${userRow.id}`;
       return { user: mapAppUser(updated!)! };
     }
+    if (req.role === "member") {
+      const fn = (req.memberFunction ?? "Läufer").trim().slice(0, 80);
+      await db.exec`UPDATE app_users SET display_name = ${displayName}, role = 'member', birth_date = ${req.birthDate}, member_function = ${fn} WHERE id = ${userRow.id}`;
+      const updated = await db.queryRow<UserRow & { member_function?: string }>`SELECT * FROM app_users WHERE id = ${userRow.id}`;
+      return { user: { ...mapAppUser(updated!)!, memberFunction: updated?.member_function || fn } };
+    }
     const groupName = (req.groupName ?? "").trim().slice(0, 140);
     const originCity = (req.originCity ?? "").trim().slice(0, 100);
     const federalState = (req.federalState ?? "").trim().slice(0, 100);
     const foundedYear = Number(req.foundedYear);
     if (!groupName || !originCity || !federalState || Number.isNaN(foundedYear)) throw APIError.invalidArgument("Bitte alle Pflichtfelder der Gruppe ausfüllen.");
     const groupId = userRow.group_id || newId("grp");
+    const yearPhoto = sanitizeImageUrl(req.currentYearGroupPhotoUrl);
     await db.exec`
-      INSERT INTO krampus_groups (id, name, country, origin_city, origin_district, federal_state, founded_year, lat, lng, description, leader_name, logo_url, banner_url, owner_user_id)
-      VALUES (${groupId}, ${groupName}, ${(req.country ?? "Österreich").trim().slice(0, 80)}, ${originCity}, ${(req.originDistrict ?? "").trim().slice(0, 100)}, ${federalState}, ${foundedYear}, ${Number.isFinite(req.lat) ? Number(req.lat) : 47.5162}, ${Number.isFinite(req.lng) ? Number(req.lng) : 14.5501}, ${(req.description ?? "").trim().slice(0, 1500)}, ${displayName}, ${sanitizeImageUrl(req.logoUrl)}, ${sanitizeImageUrl(req.bannerUrl)}, ${userRow.id})
-      ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, country = EXCLUDED.country, origin_city = EXCLUDED.origin_city, origin_district = EXCLUDED.origin_district, federal_state = EXCLUDED.federal_state, founded_year = EXCLUDED.founded_year, lat = EXCLUDED.lat, lng = EXCLUDED.lng, description = EXCLUDED.description, leader_name = EXCLUDED.leader_name, logo_url = EXCLUDED.logo_url, banner_url = EXCLUDED.banner_url
+      INSERT INTO krampus_groups (id, name, country, origin_city, origin_district, federal_state, founded_year, lat, lng, description, leader_name, logo_url, banner_url, current_year_group_photo_url, current_year_photo_year, owner_user_id)
+      VALUES (${groupId}, ${groupName}, ${(req.country ?? "Österreich").trim().slice(0, 80)}, ${originCity}, ${(req.originDistrict ?? "").trim().slice(0, 100)}, ${federalState}, ${foundedYear}, ${Number.isFinite(req.lat) ? Number(req.lat) : 47.5162}, ${Number.isFinite(req.lng) ? Number(req.lng) : 14.5501}, ${(req.description ?? "").trim().slice(0, 1500)}, ${displayName}, ${sanitizeImageUrl(req.logoUrl)}, ${sanitizeImageUrl(req.bannerUrl)}, ${yearPhoto}, ${new Date().getFullYear()}, ${userRow.id})
+      ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, country = EXCLUDED.country, origin_city = EXCLUDED.origin_city, origin_district = EXCLUDED.origin_district, federal_state = EXCLUDED.federal_state, founded_year = EXCLUDED.founded_year, lat = EXCLUDED.lat, lng = EXCLUDED.lng, description = EXCLUDED.description, leader_name = EXCLUDED.leader_name, logo_url = EXCLUDED.logo_url, banner_url = EXCLUDED.banner_url, current_year_group_photo_url = EXCLUDED.current_year_group_photo_url, current_year_photo_year = EXCLUDED.current_year_photo_year
     `;
     await db.exec`UPDATE app_users SET display_name = ${displayName}, role = 'group', birth_date = ${req.birthDate}, group_id = ${groupId} WHERE id = ${userRow.id}`;
     const updatedUser = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${userRow.id}`;
     return { user: mapAppUser(updatedUser!)!, group: (await fetchGroupById(groupId)) ?? undefined };
   }
 );
+
 
 export const listGroups = api<void, { groups: KrampusGroup[] }>(
   { expose: true, method: "GET", path: "/api/groups" },
@@ -73,7 +83,7 @@ export const listGroups = api<void, { groups: KrampusGroup[] }>(
   }
 );
 
-export const updateGroup = api<{ authorization?: Header<"Authorization">; groupId: string; name: string; country: string; originCity: string; originDistrict: string; federalState: string; foundedYear: number; lat: number; lng: number; description: string; leaderName: string; logoUrl?: string; bannerUrl?: string; }, { group: KrampusGroup }>(
+export const updateGroup = api<{ authorization?: Header<"Authorization">; groupId: string; name: string; country: string; originCity: string; originDistrict: string; federalState: string; foundedYear: number; lat: number; lng: number; description: string; leaderName: string; logoUrl?: string; bannerUrl?: string; currentYearGroupPhotoUrl?: string; }, { group: KrampusGroup }>(
   { expose: true, method: "PATCH", path: "/api/groups/:groupId" },
   async (req) => {
     const { userRow } = await requireSession(req.authorization);
@@ -81,7 +91,8 @@ export const updateGroup = api<{ authorization?: Header<"Authorization">; groupI
     const group = await fetchGroupById(req.groupId);
     if (!group) throw APIError.notFound("Gruppe nicht gefunden.");
     if (currentUser.role !== "super_admin" && group.ownerUserId !== currentUser.id && currentUser.groupId !== req.groupId) throw APIError.permissionDenied("Keine Berechtigung.");
-    await db.exec`UPDATE krampus_groups SET name = ${req.name.trim().slice(0, 140)}, country = ${(req.country.trim() || "Österreich").slice(0, 80)}, origin_city = ${req.originCity.trim().slice(0, 100)}, origin_district = ${req.originDistrict.trim().slice(0, 100)}, federal_state = ${req.federalState.trim().slice(0, 100)}, founded_year = ${Number(req.foundedYear)}, lat = ${Number.isFinite(req.lat) ? req.lat : group.lat}, lng = ${Number.isFinite(req.lng) ? req.lng : group.lng}, description = ${req.description.trim().slice(0, 1500)}, leader_name = ${(req.leaderName.trim() || group.leaderName).slice(0, 120)}, logo_url = ${req.logoUrl !== undefined ? sanitizeImageUrl(req.logoUrl) : group.logoUrl ?? ""}, banner_url = ${req.bannerUrl !== undefined ? sanitizeImageUrl(req.bannerUrl) : group.bannerUrl ?? ""} WHERE id = ${req.groupId}`;
+    const yearPhoto = req.currentYearGroupPhotoUrl !== undefined ? sanitizeImageUrl(req.currentYearGroupPhotoUrl) : (group as any).currentYearGroupPhotoUrl ?? "";
+    await db.exec`UPDATE krampus_groups SET name = ${req.name.trim().slice(0, 140)}, country = ${(req.country.trim() || "Österreich").slice(0, 80)}, origin_city = ${req.originCity.trim().slice(0, 100)}, origin_district = ${req.originDistrict.trim().slice(0, 100)}, federal_state = ${req.federalState.trim().slice(0, 100)}, founded_year = ${Number(req.foundedYear)}, lat = ${Number.isFinite(req.lat) ? req.lat : group.lat}, lng = ${Number.isFinite(req.lng) ? req.lng : group.lng}, description = ${req.description.trim().slice(0, 1500)}, leader_name = ${(req.leaderName.trim() || group.leaderName).slice(0, 120)}, logo_url = ${req.logoUrl !== undefined ? sanitizeImageUrl(req.logoUrl) : group.logoUrl ?? ""}, banner_url = ${req.bannerUrl !== undefined ? sanitizeImageUrl(req.bannerUrl) : group.bannerUrl ?? ""}, current_year_group_photo_url = ${yearPhoto}, current_year_photo_year = ${new Date().getFullYear()} WHERE id = ${req.groupId}`;
     return { group: (await fetchGroupById(req.groupId))! };
   }
 );
