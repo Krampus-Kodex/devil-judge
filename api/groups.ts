@@ -108,7 +108,7 @@ export const updateGroupMember = api<{ authorization?: Header<"Authorization">; 
     const group = await fetchGroupById(req.groupId);
     if (!group || (currentUser.role !== "super_admin" && group.ownerUserId !== currentUser.id && currentUser.groupId !== req.groupId)) throw APIError.permissionDenied("Keine Berechtigung.");
     const photoUrl = req.photoUrl !== undefined ? sanitizeImageUrl(req.photoUrl) : undefined;
-    if (    if (photoUrl !== undefined) await db.exec`UPDATE group_members SET display_name = ${req.displayName.trim().slice(0, 120)}, club_role = ${req.clubRole.slice(0, 60)}, run_role = ${req.runRole.slice(0, 60)}, is_under_18 = ${Boolean(req.isUnder18)}, photo_url = ${photoUrl} WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
+    if (photoUrl !== undefined) await db.exec`UPDATE group_members SET display_name = ${req.displayName.trim().slice(0, 120)}, club_role = ${req.clubRole.slice(0, 60)}, run_role = ${req.runRole.slice(0, 60)}, is_under_18 = ${Boolean(req.isUnder18)}, photo_url = ${photoUrl} WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
     else await db.exec`UPDATE group_members SET display_name = ${req.displayName.trim().slice(0, 120)}, club_role = ${req.clubRole.slice(0, 60)}, run_role = ${req.runRole.slice(0, 60)}, is_under_18 = ${Boolean(req.isUnder18)} WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
     const row = await db.queryRow<MemberRow>`SELECT * FROM group_members WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
     if (!row) throw APIError.notFound("Mitglied nicht gefunden.");
