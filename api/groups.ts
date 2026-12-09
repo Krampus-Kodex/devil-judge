@@ -100,7 +100,6 @@ export const completeRegistration = api<{
     }
 
     return { groups };
-
 export const updateGroup = api<{ authorization?: Header<"Authorization">; groupId: string; name: string; country: string; originCity: string; originDistrict: string; federalState: string; foundedYear: number; lat: number; lng: number; description: string; leaderName: string; logoUrl?: string; bannerUrl?: string; currentYearGroupPhotoUrl?: string; }, { group: KrampusGroup }>(
   { expose: true, method: "PATCH", path: "/api/groups/:groupId" },
   async (req) => {
