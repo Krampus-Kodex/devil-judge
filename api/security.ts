@@ -115,7 +115,6 @@ export function requireModerator(userRow: UserRow): AppUser {
 
   if (!userRow) throw APIError.unauthenticated("Benutzerkonto wurde nicht gefunden.");
   return { userRow, tokenHash };
-}
 
 export function requireCompletedUser(userRow: UserRow): AppUser {
   const appUser = mapAppUser(userRow);
