@@ -80,7 +80,6 @@ export const listBannedPersons = api<AuthHeaderOnly, { bannedPersons: BannedPers
     } catch {
       return { bannedPersons: [] };
     }
-);
 
   export const createBannedPerson = api<{ authorization?: Header<"Authorization">; fullName: string; associatedGroupName?: string; photoUrl?: string; incidentEvent: string; banReason: string; incidentSource: string; }, { bannedPerson: BannedPerson }>(
   { expose: true, method: "POST", path: "/api/banned-persons" },
