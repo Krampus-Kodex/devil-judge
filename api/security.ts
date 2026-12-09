@@ -92,8 +92,25 @@ export function mapAppUser(row: UserRow): AppUser | null {
 
 export async function createSession(userId: string): Promise<string> {
   const rawToken = crypto.randomBytes(32).toString("hex");
-  const tokenHash = hashToken(rawToken);}
-  export function requireCompletedUser(userRow: UserRow): AppUser {
+  const tokenHash = hashToken(rawToken);
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await db.exec`INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (${tokenHash}, ${userId}, ${expiresAt}::timestamptz)`;
+  return rawToken;
+}
+
+export async function requireSession(authorization?: string): Promise<{ userRow: UserRow; tokenHash: string }> {
+  if (!authorization || !authorization.startsWith("Bearer ")) throw APIError.unauthenticated("Bitte melde dich zuerst an.");
+  const rawToken = authorization.slice("Bearer ".length).trim();
+  if (!rawToken) throw APIError.unauthenticated("Ungültiges Sitzungs-Token.");
+  const tokenHash = hashToken(rawToken);
+  const session = await db.queryRow<{ user_id: string }>`SELECT user_id FROM user_sessions WHERE token_hash = ${tokenHash} AND expires_at > NOW()`;
+  if (!session) throw APIError.unauthenticated("Sitzung abgelaufen. Bitte erneut anmelden.");
+  const userRow = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${session.user_id}`;
+  if (!userRow) throw APIError.unauthenticated("Benutzerkonto wurde nicht gefunden.");
+  return { userRow, tokenHash };
+}
+
+export function requireCompletedUser(userRow: UserRow): AppUser {
   const appUser = mapAppUser(userRow);
   if (!appUser) throw APIError.permissionDenied("Bitte schließe zuerst deine Registrierung ab.");
   return appUser;
@@ -110,19 +127,5 @@ export function requireModerator(userRow: UserRow): AppUser {
   if (appUser.role !== "super_admin" && appUser.role !== "co_judge") {
     throw APIError.permissionDenied("Keine Moderator-Berechtigung.");
   }
-  return appUser;
-}
-
-  if (!userRow) throw APIError.unauthenticated("Benutzerkonto wurde nicht gefunden.");
-  return { userRow, tokenHash };
-export function requireCompletedUser(userRow: UserRow): AppUser {
-  const appUser = mapAppUser(userRow);
-  if (!appUser) throw APIError.permissionDenied("Bitte schließe zuerst deine Registrierung ab.");
-  return appUser;
-}
-
-export function requireJudge(userRow: UserRow): AppUser {
-  const appUser = requireCompletedUser(userRow);
-  if (appUser.role !== "super_admin") throw APIError.permissionDenied("Nur der JUDGE hat diese Berechtigung.");
   return appUser;
 }
