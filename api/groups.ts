@@ -108,4 +108,34 @@ export const updateGroupMember = api<{ authorization?: Header<"Authorization">; 
     const group = await fetchGroupById(req.groupId);
     if (!group || (currentUser.role !== "super_admin" && group.ownerUserId !== currentUser.id && currentUser.groupId !== req.groupId)) throw APIError.permissionDenied("Keine Berechtigung.");
     const photoUrl = req.photoUrl !== undefined ? sanitizeImageUrl(req.photoUrl) : undefined;
-    if (photoUrl !== undefined) await db.exec`UPDATE group_members SET display_name = ${req.displayName.trim().slice(0, 120)}, club_role = ${req.clubRole.slice(0, 60)}, run_role = ${req.runRole.slice(0, 60)}, is_under_18 = ${Boolean(req.isUnder18)}, photo_url = ${photoUrl} WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
+    if (    if (photoUrl !== undefined) await db.exec`UPDATE group_members SET display_name = ${req.displayName.trim().slice(0, 120)}, club_role = ${req.clubRole.slice(0, 60)}, run_role = ${req.runRole.slice(0, 60)}, is_under_18 = ${Boolean(req.isUnder18)}, photo_url = ${photoUrl} WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
+    else await db.exec`UPDATE group_members SET display_name = ${req.displayName.trim().slice(0, 120)}, club_role = ${req.clubRole.slice(0, 60)}, run_role = ${req.runRole.slice(0, 60)}, is_under_18 = ${Boolean(req.isUnder18)} WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
+    const row = await db.queryRow<MemberRow>`SELECT * FROM group_members WHERE id = ${req.memberId} AND group_id = ${req.groupId}`;
+    if (!row) throw APIError.notFound("Mitglied nicht gefunden.");
+    return { member: mapMember(row) };
+  }
+);
+
+export const deleteGroupMember = api<{ authorization?: Header<"Authorization">; groupId: string; memberId: string }, OkResponse>(
+  { expose: true, method: "DELETE", path: "/api/groups/:groupId/members/:memberId" },
+  async ({ authorization, groupId, memberId }) => {
+    const { userRow } = await requireSession(authorization);
+    const currentUser = requireCompletedUser(userRow);
+    const group = await fetchGroupById(groupId);
+    if (!group || (currentUser.role !== "super_admin" && group.ownerUserId !== currentUser.id && currentUser.groupId !== groupId)) throw APIError.permissionDenied("Keine Berechtigung.");
+    await db.exec`DELETE FROM group_members WHERE id = ${memberId} AND group_id = ${groupId}`;
+    return { ok: true };
+  }
+);
+
+export const updateGroupModeration = api<{ authorization?: Header<"Authorization">; groupId: string; status: ModerationStatus; incidentEvent: string; incidentDescription: string; incidentSource: string; }, { group: KrampusGroup }>(
+  { expose: true, method: "PATCH", path: "/api/groups/:groupId/moderation" },
+  async (req) => {
+    const { userRow } = await requireSession(req.authorization);
+    const judge = requireJudge(userRow);
+    await db.exec`UPDATE krampus_groups SET mod_status = ${req.status}, mod_incident_event = ${req.status === "clean" ? "" : req.incidentEvent.trim().slice(0, 200)}, mod_incident_description = ${req.status === "clean" ? "" : req.incidentDescription.trim().slice(0, 1500)}, mod_incident_source = ${req.status === "clean" ? "" : req.incidentSource.trim().slice(0, 300)}, mod_updated_at = ${new Date().toISOString()}, mod_updated_by = ${judge.displayName} WHERE id = ${req.groupId}`;
+    const updated = await fetchGroupById(req.groupId);
+    if (!updated) throw APIError.notFound("Gruppe nicht gefunden.");
+    return { group: updated };
+  }
+);
