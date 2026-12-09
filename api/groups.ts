@@ -98,11 +98,7 @@ export const completeRegistration = api<{
       }
       groups.push(mapped);
     }
-    return { groups };
-  }
-);
-    const groups: KrampusGroup[] = [];
-    for await (const g of db.query<GroupRow>`SELECT * FROM krampus_groups ORDER BY name ASC`) groups.push(mapGroup(g, membersMap.get(g.id) ?? []));
+
     return { groups };
 
 export const updateGroup = api<{ authorization?: Header<"Authorization">; groupId: string; name: string; country: string; originCity: string; originDistrict: string; federalState: string; foundedYear: number; lat: number; lng: number; description: string; leaderName: string; logoUrl?: string; bannerUrl?: string; currentYearGroupPhotoUrl?: string; }, { group: KrampusGroup }>(
