@@ -3,7 +3,7 @@ import { SQLDatabase } from "encore.dev/storage/sqldb";
 
 export const db = new SQLDatabase("deviljudge", { migrations: "./migrations" });
 
-export type UserRole = "super_admin" | "organizer" | "group";
+export type UserRole = "super_admin" | "co_judge" | "organizer" | "group" | "member";
 export type ModerationStatus = "clean" | "warned" | "brutal" | "banned";
 export type ReportStatus = "open" | "reviewed" | "dismissed";
 
