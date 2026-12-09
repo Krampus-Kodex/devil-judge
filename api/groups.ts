@@ -1,5 +1,5 @@
 import { api, APIError, Header } from "encore.dev/api";
-import { db, OkResponse, ModerationStatus, AppUser, GroupMember, KrampusGroup, UserRow, GroupRow, MemberRow } from "./types";
+import { db, AuthHeaderOnly, OkResponse, ModerationStatus, AppUser, GroupMember, KrampusGroup, UserRow, GroupRow, MemberRow } from "./types";
 import { newId, toIso, sanitizeImageUrl, isAdult18Plus, mapAppUser, requireSession, requireCompletedUser, requireJudge } from "./security";
 
 export function mapMember(row: MemberRow): GroupMember {
@@ -65,18 +65,42 @@ export const completeRegistration = api<{
     const updatedUser = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${userRow.id}`;
     return { user: mapAppUser(updatedUser!)!, group: (await fetchGroupById(groupId)) ?? undefined };
   }
-);
-
-
-export const listGroups = api<void, { groups: KrampusGroup[] }>(
+);export const listGroups = api<AuthHeaderOnly, { groups: KrampusGroup[] }>(
   { expose: true, method: "GET", path: "/api/groups" },
-  async () => {
+  async ({ authorization }) => {
+    let canSeeModeration = false;
+    try {
+      const { userRow } = await requireSession(authorization);
+      canSeeModeration = ["super_admin", "organizer", "group"].includes(userRow.role);
+    } catch {
+      canSeeModeration = false;
+    }
+
     const membersMap = new Map<string, GroupMember[]>();
     for await (const m of db.query<MemberRow>`SELECT * FROM group_members ORDER BY added_at ASC`) {
       const list = membersMap.get(m.group_id) ?? [];
       list.push(mapMember(m));
       membersMap.set(m.group_id, list);
     }
+
+    const groups: KrampusGroup[] = [];
+    for await (const g of db.query<GroupRow>`SELECT * FROM krampus_groups ORDER BY name ASC`) {
+      const mapped = mapGroup(g, membersMap.get(g.id) ?? []);
+      if (!canSeeModeration) {
+        mapped.moderation = {
+          status: "clean",
+          incidentEvent: "",
+          incidentDescription: "",
+          incidentSource: "",
+          updatedAt: mapped.createdAt,
+          updatedBy: "SYSTEM",
+        };
+      }
+      groups.push(mapped);
+    }
+    return { groups };
+  }
+);
     const groups: KrampusGroup[] = [];
     for await (const g of db.query<GroupRow>`SELECT * FROM krampus_groups ORDER BY name ASC`) groups.push(mapGroup(g, membersMap.get(g.id) ?? []));
     return { groups };
