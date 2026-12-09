@@ -159,6 +159,43 @@ export const completeRegistration = api<CompleteRegistrationRequest, CompleteReg
 );
 
 export const autoLockSelf = api<{ authorization?: Header<"Authorization">; reason: string }, OkResponse>(
+  { expose: true, method: "POST", path: "/api/users/auto-lock" },
+  async ({ authorization, reason }) => {
+    const { userRow } = await requireSession(authorization);
+    if (userRow.role === "super_admin") return { ok: true };
+    const nowIso = new Date().toISOString();
+    const cleanReason = reason.trim().slice(0, 600) || "JUDGE-Auto-Schutz ausgelöst.";
+    await db.exec`UPDATE app_users SET auto_locked = TRUE, auto_lock_reason = ${cleanReason}, auto_locked_at = ${nowIso}, judge_red_star = TRUE, judge_red_star_reason = ${cleanReason}, judge_red_star_at = ${nowIso} WHERE id = ${userRow.id}`;
+    return { ok: true };
+  }
+);
+
+export const listUsers = api<AuthHeaderOnly, { users: AppUser[] }>(
+  { expose: true, method: "GET", path: "/api/users" },
+  async ({ authorization }) => {
+    const { userRow } = await requireSession(authorization);
+    requireJudge(userRow);
+    const users: AppUser[] = [];
+    for await (const row of db.query<UserRow>`SELECT * FROM app_users ORDER BY created_at DESC`) {
+      const mapped = mapAppUser(row);
+      if (mapped) users.push(mapped);
+    }
+    return { users };
+  }
+);
+
+export const unlockUser = api<{ authorization?: Header<"Authorization">; userId: string }, { user: AppUser }>(
+  { expose: true, method: "PATCH", path: "/api/users/:userId/unlock" },
+  async ({ authorization, userId }) => {
+    const { userRow } = await requireSession(authorization);
+    requireJudge(userRow);
+    await db.exec`UPDATE app_users SET auto_locked = FALSE, auto_lock_reason = '', auto_locked_at = '' WHERE id = ${userId}`;
+    const target = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${userId}`;
+    if (!target || !target.role) throw APIError.notFound("Benutzer nicht gefunden.");
+    return { user: mapAppUser(target)! };
+  }
+);
+
 
 
   interface RunRow {
