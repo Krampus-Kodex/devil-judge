@@ -92,7 +92,7 @@ export function mapAppUser(row: UserRow): AppUser | null {
 
 export async function createSession(userId: string): Promise<string> {
   const rawToken = crypto.randomBytes(32).toString("hex");
-  const tokenHash = hashToken(rawToken);
+  const tokenHash = hashToken(rawToken);}
   export function requireCompletedUser(userRow: UserRow): AppUser {
   const appUser = mapAppUser(userRow);
   if (!appUser) throw APIError.permissionDenied("Bitte schließe zuerst deine Registrierung ab.");
