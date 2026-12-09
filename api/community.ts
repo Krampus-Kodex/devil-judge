@@ -80,17 +80,9 @@ export const listBannedPersons = api<AuthHeaderOnly, { bannedPersons: BannedPers
     } catch {
       return { bannedPersons: [] };
     }
-  }
 );
 
-  async () => {
-    const bannedPersons: BannedPerson[] = [];
-    for await (const row of db.query<BannedPersonRow>`SELECT * FROM banned_persons ORDER BY created_at DESC`) bannedPersons.push(mapBannedPerson(row));
-    return { bannedPersons };
-  }
-);
-
-export const createBannedPerson = api<{ authorization?: Header<"Authorization">; fullName: string; associatedGroupName?: string; photoUrl?: string; incidentEvent: string; banReason: string; incidentSource: string; }, { bannedPerson: BannedPerson }>(
+  export const createBannedPerson = api<{ authorization?: Header<"Authorization">; fullName: string; associatedGroupName?: string; photoUrl?: string; incidentEvent: string; banReason: string; incidentSource: string; }, { bannedPerson: BannedPerson }>(
   { expose: true, method: "POST", path: "/api/banned-persons" },
   async (req) => {
     const { userRow } = await requireSession(req.authorization);
