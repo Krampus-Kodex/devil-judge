@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import { promisify } from "node:util";
-import { api, APIError, Header } from "encore.dev/api";
+import { APIError } from "encore.dev/api";
 import { SQLDatabase } from "encore.dev/storage/sqldb";
 
 const scryptAsync = promisify(crypto.scrypt);
-const db = new SQLDatabase("deviljudge");
+export const db = new SQLDatabase("deviljudge", { migrations: "./migrations" });
 
 export type UserRole = "super_admin" | "organizer" | "group";
 export type ModerationStatus = "clean" | "warned" | "brutal" | "banned";
@@ -126,167 +126,27 @@ export interface BannedPerson {
   updatedAt: string;
 }
 
-let schemaPromise: Promise<void> | null = null;
-
-async function ensureSchema(): Promise<void> {
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS app_users (
-          id TEXT PRIMARY KEY,
-          email TEXT NOT NULL UNIQUE,
-          username TEXT NOT NULL DEFAULT '',
-          password_hash TEXT NOT NULL,
-          email_verified BOOLEAN NOT NULL DEFAULT TRUE,
-          display_name TEXT NOT NULL DEFAULT '',
-          role TEXT NOT NULL DEFAULT '',
-          birth_date TEXT NOT NULL DEFAULT '',
-          group_id TEXT NOT NULL DEFAULT '',
-          auto_locked BOOLEAN NOT NULL DEFAULT FALSE,
-          auto_lock_reason TEXT NOT NULL DEFAULT '',
-          auto_locked_at TEXT NOT NULL DEFAULT '',
-          judge_red_star BOOLEAN NOT NULL DEFAULT FALSE,
-          judge_red_star_reason TEXT NOT NULL DEFAULT '',
-          judge_red_star_at TEXT NOT NULL DEFAULT '',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS user_sessions (
-          token_hash TEXT PRIMARY KEY,
-          user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-          expires_at TIMESTAMPTZ NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS krampus_groups (
-          id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
-          country TEXT NOT NULL DEFAULT 'Österreich',
-          origin_city TEXT NOT NULL,
-          origin_district TEXT NOT NULL DEFAULT '',
-          federal_state TEXT NOT NULL,
-          founded_year INTEGER NOT NULL,
-          lat DOUBLE PRECISION NOT NULL,
-          lng DOUBLE PRECISION NOT NULL,
-          description TEXT NOT NULL DEFAULT '',
-          leader_name TEXT NOT NULL,
-          logo_url TEXT NOT NULL DEFAULT '',
-          banner_url TEXT NOT NULL DEFAULT '',
-          owner_user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-          mod_status TEXT NOT NULL DEFAULT 'clean',
-          mod_incident_event TEXT NOT NULL DEFAULT '',
-          mod_incident_description TEXT NOT NULL DEFAULT '',
-          mod_incident_source TEXT NOT NULL DEFAULT '',
-          mod_updated_at TEXT NOT NULL DEFAULT '',
-          mod_updated_by TEXT NOT NULL DEFAULT '',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS group_members (
-          id TEXT PRIMARY KEY,
-          group_id TEXT NOT NULL REFERENCES krampus_groups(id) ON DELETE CASCADE,
-          display_name TEXT NOT NULL,
-          club_role TEXT NOT NULL,
-          run_role TEXT NOT NULL,
-          is_under_18 BOOLEAN NOT NULL DEFAULT FALSE,
-          photo_url TEXT NOT NULL DEFAULT '',
-          consent_confirmed BOOLEAN NOT NULL DEFAULT TRUE,
-          added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS krampus_runs (
-          id TEXT PRIMARY KEY,
-          title TEXT NOT NULL,
-          date_time TEXT NOT NULL,
-          country TEXT NOT NULL DEFAULT 'Österreich',
-          city TEXT NOT NULL,
-          district TEXT NOT NULL DEFAULT '',
-          federal_state TEXT NOT NULL,
-          lat DOUBLE PRECISION NOT NULL,
-          lng DOUBLE PRECISION NOT NULL,
-          street_or_venue TEXT NOT NULL,
-          description TEXT NOT NULL DEFAULT '',
-          organizer_user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-          organizer_name TEXT NOT NULL,
-          organizer_group_id TEXT NOT NULL DEFAULT '',
-          organizer_birth_date TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS run_participants (
-          run_id TEXT NOT NULL REFERENCES krampus_runs(id) ON DELETE CASCADE,
-          group_id TEXT NOT NULL REFERENCES krampus_groups(id) ON DELETE CASCADE,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          PRIMARY KEY (run_id, group_id)
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS chat_messages (
-          id TEXT PRIMARY KEY,
-          sender_user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-          sender_name TEXT NOT NULL,
-          sender_role TEXT NOT NULL,
-          sender_group_id TEXT NOT NULL DEFAULT '',
-          text TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS banned_persons (
-          id TEXT PRIMARY KEY,
-          full_name TEXT NOT NULL,
-          associated_group_name TEXT NOT NULL DEFAULT '',
-          photo_url TEXT NOT NULL DEFAULT '',
-          incident_event TEXT NOT NULL,
-          ban_reason TEXT NOT NULL,
-          incident_source TEXT NOT NULL,
-          created_by_user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await db.exec`
-        CREATE TABLE IF NOT EXISTS incident_reports (
-          id TEXT PRIMARY KEY,
-          event_name TEXT NOT NULL,
-          group_name TEXT NOT NULL,
-          description TEXT NOT NULL,
-          reporter_source TEXT NOT NULL,
-          reporter_user_id TEXT NOT NULL DEFAULT '',
-          status TEXT NOT NULL DEFAULT 'open',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-    })().catch((err) => {
-      schemaPromise = null;
-      throw err;
-    });
-  }
-  await schemaPromise;
+export async function ensureSchema(): Promise<void> {
+  // Migrationen laufen automatisch über api/migrations/1_init.up.sql
 }
 
-function newId(prefix: string): string {
+export function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID()}`;
 }
 
-function toIso(value: Date | string | null | undefined): string {
+export function toIso(value: Date | string | null | undefined): string {
   if (!value) return new Date().toISOString();
   if (value instanceof Date) return value.toISOString();
   return String(value);
 }
 
-async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = (await scryptAsync(password, salt, 64)) as Buffer;
   return `${salt}:${derived.toString("hex")}`;
 }
 
-async function verifyPassword(password: string, stored: string): Promise<boolean> {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt, keyHex] = stored.split(":");
   if (!salt || !keyHex) return false;
   const derived = (await scryptAsync(password, salt, 64)) as Buffer;
@@ -295,11 +155,11 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
-function hashToken(rawToken: string): string {
+export function hashToken(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
 }
 
-function sanitizeImageUrl(url?: string): string {
+export function sanitizeImageUrl(url?: string): string {
   const trimmed = (url ?? "").trim();
   if (!trimmed) return "";
   if (trimmed.length > 2_000_000) {
@@ -312,8 +172,7 @@ function sanitizeImageUrl(url?: string): string {
   throw APIError.invalidArgument("Ungültige Bild-URL (nur HTTP(S) oder Base64-Bilder erlaubt).");
 }
 
-function isAdult18Plus(birthDate: string): boolean {
-function isAdult18Plus(birthDate: string): boolean {
+export function isAdult18Plus(birthDate: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate.trim());
   if (!match) return false;
   const year = Number(match[1]);
@@ -330,7 +189,7 @@ function isAdult18Plus(birthDate: string): boolean {
   return age >= 18;
 }
 
-function detectJudgeAbuse(rawText: string): { isAbusive: boolean; reason?: string } {
+export function detectJudgeAbuse(rawText: string): { isAbusive: boolean; reason?: string } {
   const normalized = rawText
     .toLowerCase()
     .replace(/0/g, "o").replace(/1/g, "i").replace(/3/g, "e")
@@ -378,7 +237,7 @@ function detectJudgeAbuse(rawText: string): { isAbusive: boolean; reason?: strin
   return { isAbusive: false };
 }
 
-interface UserRow {
+export interface UserRow {
   id: string; email: string; username: string; password_hash: string;
   email_verified: boolean; display_name: string; role: string; birth_date: string;
   group_id: string; auto_locked: boolean; auto_lock_reason: string; auto_locked_at: string;
@@ -386,11 +245,11 @@ interface UserRow {
   created_at: Date | string;
 }
 
-function mapAuthUser(row: UserRow): AuthSessionUser {
+export function mapAuthUser(row: UserRow): AuthSessionUser {
   return { id: row.id, email: row.email, username: row.username || undefined, emailVerified: row.email_verified };
 }
 
-function mapAppUser(row: UserRow): AppUser | null {
+export function mapAppUser(row: UserRow): AppUser | null {
   if (!row.role) return null;
   return {
     id: row.id, email: row.email, displayName: row.display_name || row.username || "Mitglied",
@@ -402,7 +261,7 @@ function mapAppUser(row: UserRow): AppUser | null {
   };
 }
 
-async function createSession(userId: string): Promise<string> {
+export async function createSession(userId: string): Promise<string> {
   const rawToken = crypto.randomBytes(32).toString("hex");
   const tokenHash = hashToken(rawToken);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -413,8 +272,7 @@ async function createSession(userId: string): Promise<string> {
   return rawToken;
 }
 
-async function requireSession(authorization?: string): Promise<{ userRow: UserRow; tokenHash: string }> {
-  await ensureSchema();
+export async function requireSession(authorization?: string): Promise<{ userRow: UserRow; tokenHash: string }> {
   if (!authorization || !authorization.startsWith("Bearer ")) {
     throw APIError.unauthenticated("Bitte melde dich zuerst an.");
   }
@@ -430,7 +288,7 @@ async function requireSession(authorization?: string): Promise<{ userRow: UserRo
   return { userRow, tokenHash };
 }
 
-function requireCompletedUser(userRow: UserRow): AppUser {
+export function requireCompletedUser(userRow: UserRow): AppUser {
   const appUser = mapAppUser(userRow);
   if (!appUser) {
     throw APIError.permissionDenied("Bitte schließe zuerst deine Registrierung als Veranstalter oder Gruppe ab.");
@@ -438,194 +296,7 @@ function requireCompletedUser(userRow: UserRow): AppUser {
   return appUser;
 }
 
-function requireJudge(userRow: UserRow): AppUser {
-  const appUser = requireCompletedUser(userRow);
-  if (appUser.role !== "super_admin") {
-    throw APIError.permissionDenied("Zugriff verweigert: Nur der JUDGE hat diese Berechtigung.");
-  }
-  return appUser;
-}
-
-  interface GroupRow {
-  id: string; name: string; country: string; origin_city: string; origin_district: string;
-  federal_state: string; founded_year: number; lat: number; lng: number; description: string;
-  leader_name: string; logo_url: string; banner_url: string; owner_user_id: string;
-  mod_status: string; mod_incident_event: string; mod_incident_description: string;
-  mod_incident_source: string; mod_updated_at: string; mod_updated_by: string;
-  created_at: Date | string;
-}
-
-interface MemberRow {
-  id: string; group_id: string; display_name: string; club_role: string; run_role: string;
-  is_under_18: boolean; photo_url: string; consent_confirmed: boolean; added_at: Date | string;
-}
-
-function mapMember(row: MemberRow): GroupMember {
-  return {
-    id: row.id, displayName: row.display_name, clubRole: row.club_role, runRole: row.run_role,
-    isUnder18: row.is_under_18, photoUrl: row.photo_url || undefined, consentConfirmed: true,
-    addedAt: toIso(row.added_at),
-  };
-}
-
-function mapGroup(row: GroupRow, members: GroupMember[]): KrampusGroup {
-  return {
-    id: row.id, name: row.name, country: row.country || "Österreich", originCity: row.origin_city,
-    originDistrict: row.origin_district, federalState: row.federal_state, foundedYear: row.founded_year,
-    lat: row.lat, lng: row.lng, description: row.description, leaderName: row.leader_name,
-    logoUrl: row.logo_url || undefined, bannerUrl: row.banner_url || undefined, ownerUserId: row.owner_user_id,
-    members,
-    moderation: {
-      status: (row.mod_status || "clean") as ModerationStatus,
-      incidentEvent: row.mod_incident_event || "",
-      incidentDescription: row.mod_incident_description || "",
-      incidentSource: row.mod_incident_source || "",
-      updatedAt: row.mod_updated_at || toIso(row.created_at),
-      updatedBy: row.mod_updated_by || "SYSTEM",
-    },
-    createdAt: toIso(row.created_at),
-  };
-}
-
-async function fetchGroupById(groupId: string): Promise<KrampusGroup | null> {
-  const row = await db.queryRow<GroupRow>`SELECT * FROM krampus_groups WHERE id = ${groupId}`;
-  if (!row) return null;
-  const members: GroupMember[] = [];
-  for await (const m of db.query<MemberRow>`SELECT * FROM group_members WHERE group_id = ${groupId} ORDER BY added_at ASC`) {
-    members.push(mapMember(m));
-  }
-  return mapGroup(row, members);
-}
-
-interface RegisterRequest { username: string; email: string; password: string; }
-interface LoginRequest { email: string; password: string; }
-interface AuthResponse { token: string; authUser: AuthSessionUser; user: AppUser | null; }
-interface AuthHeaderOnly { authorization?: Header<"Authorization">; }
-interface MeResponse { authUser: AuthSessionUser; user: AppUser | null; }
-interface OkResponse { ok: boolean; }
-
-export const register = api<RegisterRequest, AuthResponse>(
-  { expose: true, method: "POST", path: "/api/auth/register" },
-  async ({ username, email, password }) => {
-    await ensureSchema();
-    const cleanUsername = username.trim().slice(0, 120);
-    const cleanEmail = email.trim().toLowerCase();
-    if (cleanUsername.length < 2) throw APIError.invalidArgument("Bitte einen Benutzernamen mit mindestens 2 Zeichen eingeben.");
-    if (!cleanEmail || !cleanEmail.includes("@")) throw APIError.invalidArgument("Bitte eine gültige E-Mail-Adresse eingeben.");
-    if (!password || password.length < 6) throw APIError.invalidArgument("Das Passwort muss mindestens 6 Zeichen lang sein.");
-    const existing = await db.queryRow<{ id: string }>`SELECT id FROM app_users WHERE email = ${cleanEmail}`;
-    if (existing) throw APIError.alreadyExists("Diese E-Mail-Adresse ist bereits registriert.");
-    const id = newId("usr");
-    const passwordHash = await hashPassword(password);
-    await db.exec`INSERT INTO app_users (id, email, username, password_hash, email_verified) VALUES (${id}, ${cleanEmail}, ${cleanUsername}, ${passwordHash}, TRUE)`;
-    const userRow = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${id}`;
-    const token = await createSession(id);
-    return { token, authUser: mapAuthUser(userRow!), user: null };
-  }
-);
-
-export const login = api<LoginRequest, AuthResponse>(
-  { expose: true, method: "POST", path: "/api/auth/login" },
-  async ({ email, password }) => {
-    await ensureSchema();
-    const cleanEmail = email.trim().toLowerCase();
-    const userRow = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE email = ${cleanEmail}`;
-    if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
-      throw APIError.unauthenticated("E-Mail-Adresse oder Passwort ist falsch.");
-    }
-    const token = await createSession(userRow.id);
-    return { token, authUser: mapAuthUser(userRow), user: mapAppUser(userRow) };
-  }
-);
-
-export const judgeLogin = api<LoginRequest, AuthResponse>(
-  { expose: true, method: "POST", path: "/api/auth/judge-login" },
-  async ({ email, password }) => {
-    await ensureSchema();
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes("@") || !password) {
-      throw APIError.invalidArgument("Bitte JUDGE E-Mail-Adresse und Passwort eingeben.");
-    }
-    const existingJudge = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE role = 'super_admin' LIMIT 1`;
-    if (!existingJudge) {
-      const existingUser = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE email = ${cleanEmail}`;
-      if (existingUser) {
-        if (!(await verifyPassword(password, existingUser.password_hash))) throw APIError.unauthenticated("Falsches Passwort.");
-        await db.exec`UPDATE app_users SET role = 'super_admin', display_name = 'JUDGE' WHERE id = ${existingUser.id}`;
-        const promoted = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${existingUser.id}`;
-        const token = await createSession(promoted!.id);
-        return { token, authUser: mapAuthUser(promoted!), user: mapAppUser(promoted!) };
-      }
-      if (password.length < 8) throw APIError.invalidArgument("Das JUDGE-Passwort muss beim Erst-Setup mindestens 8 Zeichen haben.");
-      const id = newId("judge");
-      const passwordHash = await hashPassword(password);
-      await db.exec`INSERT INTO app_users (id, email, username, password_hash, email_verified, display_name, role) VALUES (${id}, ${cleanEmail}, 'JUDGE', ${passwordHash}, TRUE, 'JUDGE', 'super_admin')`;
-      const created = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${id}`;
-      const token = await createSession(created!.id);
-      return { token, authUser: mapAuthUser(created!), user: mapAppUser(created!) };
-    }
-    const target = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE email = ${cleanEmail} AND role = 'super_admin'`;
-    if (!target || !(await verifyPassword(password, target.password_hash))) {
-      throw APIError.permissionDenied("Zugriff verweigert: Ungültige JUDGE-Zugangsdaten.");
-    }
-    const token = await createSession(target.id);
-    return { token, authUser: mapAuthUser(target), user: mapAppUser(target) };
-  }
-);
-
-export const authMe = api<AuthHeaderOnly, MeResponse>(
-  { expose: true, method: "GET", path: "/api/auth/me" },
-  async ({ authorization }) => {
-    const { userRow } = await requireSession(authorization);
-    return { authUser: mapAuthUser(userRow), user: mapAppUser(userRow) };
-  }
-);
-
-export const logout = api<AuthHeaderOnly, OkResponse>(
-  { expose: true, method: "POST", path: "/api/auth/logout" },
-  async ({ authorization }) => {
-    const { tokenHash } = await requireSession(authorization);
-    await db.exec`DELETE FROM user_sessions WHERE token_hash = ${tokenHash}`;
-    return { ok: true };
-  }
-);
-
-export const resendVerification = api<AuthHeaderOnly, OkResponse>(
-  { expose: true, method: "POST", path: "/api/auth/resend-verification" },
-  async ({ authorization }) => {
-    const { userRow } = await requireSession(authorization);
-    await db.exec`UPDATE app_users SET email_verified = TRUE WHERE id = ${userRow.id}`;
-    return { ok: true };
-  }
-);
-
-interface CompleteRegistrationRequest {
-  authorization?: Header<"Authorization">; role: "organizer" | "group"; displayName: string; birthDate: string;
-  groupName?: string; country?: string; originCity?: string; originDistrict?: string; federalState?: string;
-  foundedYear?: number; description?: string; logoUrl?: string; bannerUrl?: string; lat?: number; lng?: number;
-}
-interface CompleteRegistrationResponse { user: AppUser; group?: KrampusGroup; }
-
-export const completeRegistration = api<CompleteRegistrationRequest, CompleteRegistrationResponse>(
-  { expose: true, method: "POST", path: "/api/users/complete-registration" },
-  async (req) => {
-    const { userRow } = await requireSession(req.authorization);
-    const displayName = req.displayName.trim().slice(0, 120);
-    if (!displayName) throw APIError.invalidArgument("Bitte einen vollständigen Namen angeben.");
-    if (!isAdult18Plus(req.birthDate)) throw APIError.invalidArgument("Altersprüfung fehlgeschlagen: Mindestalter ist 18 Jahre.");
-    if (req.role === "organizer") {
-      await db.exec`UPDATE app_users SET display_name = ${displayName}, role = 'organizer', birth_date = ${req.birthDate} WHERE id = ${userRow.id}`;
-      const updated = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${userRow.id}`;
-      return { user: mapAppUser(updated!)! };
-    }
-    const groupName = (req.groupName ?? "").trim().slice(0, 140);
-    const country = (req.country ?? "Österreich").trim().slice(0, 80) || "Österreich";
-    const originCity = (req.originCity ?? "").trim().slice(0, 100);
-    const originDistrict = (req.originDistrict ?? "").trim().slice(0, 100);
-    const federalState = (req.federalState ?? "").trim().slice(0, 100);
-    const foundedYear = Number(req.foundedYear);
-    const currentYear = new Date().getFullYear();
-    if (!groupName || !originCity || !federalState || Number.isNaN(foundedYear) || foundedYear < 1850 || foundedYear > currentYear) {
+export function requireJudge(userRow: UserRow): AppUser {
 interface RunRow {
   id: string; title: string; date_time: string; country: string; city: string; district: string;
   federal_state: string; lat: number; lng: number; street_or_venue: string; description: string;
