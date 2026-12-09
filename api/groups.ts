@@ -75,31 +75,24 @@ export const completeRegistration = api<{
     } catch {
       canSeeModeration = false;
     }
-
     const membersMap = new Map<string, GroupMember[]>();
     for await (const m of db.query<MemberRow>`SELECT * FROM group_members ORDER BY added_at ASC`) {
       const list = membersMap.get(m.group_id) ?? [];
       list.push(mapMember(m));
       membersMap.set(m.group_id, list);
     }
-
     const groups: KrampusGroup[] = [];
     for await (const g of db.query<GroupRow>`SELECT * FROM krampus_groups ORDER BY name ASC`) {
       const mapped = mapGroup(g, membersMap.get(g.id) ?? []);
       if (!canSeeModeration) {
-        mapped.moderation = {
-          status: "clean",
-          incidentEvent: "",
-          incidentDescription: "",
-          incidentSource: "",
-          updatedAt: mapped.createdAt,
-          updatedBy: "SYSTEM",
-        };
+        mapped.moderation = { status: "clean", incidentEvent: "", incidentDescription: "", incidentSource: "", updatedAt: mapped.createdAt, updatedBy: "SYSTEM" };
       }
       groups.push(mapped);
     }
-
     return { groups };
+  }
+);
+
 export const updateGroup = api<{ authorization?: Header<"Authorization">; groupId: string; name: string; country: string; originCity: string; originDistrict: string; federalState: string; foundedYear: number; lat: number; lng: number; description: string; leaderName: string; logoUrl?: string; bannerUrl?: string; currentYearGroupPhotoUrl?: string; }, { group: KrampusGroup }>(
   { expose: true, method: "PATCH", path: "/api/groups/:groupId" },
   async (req) => {
