@@ -313,7 +313,140 @@ function sanitizeImageUrl(url?: string): string {
 }
 
 function isAdult18Plus(birthDate: string): boolean {
-interface GroupRow {
+function isAdult18Plus(birthDate: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate.trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const dob = new Date(Date.UTC(year, month, day));
+  if (Number.isNaN(dob.getTime())) return false;
+  const now = new Date();
+  let age = now.getUTCFullYear() - dob.getUTCFullYear();
+  const mDiff = now.getUTCMonth() - dob.getUTCMonth();
+  if (mDiff < 0 || (mDiff === 0 && now.getUTCDate() < dob.getUTCDate())) {
+    age--;
+  }
+  return age >= 18;
+}
+
+function detectJudgeAbuse(rawText: string): { isAbusive: boolean; reason?: string } {
+  const normalized = rawText
+    .toLowerCase()
+    .replace(/0/g, "o").replace(/1/g, "i").replace(/3/g, "e")
+    .replace(/4/g, "a").replace(/5/g, "s").replace(/7/g, "t")
+    .replace(/@/g, "a").replace(/\$/g, "s").replace(/ß/g, "ss")
+    .replace(/[._\-*#!?/\\]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return { isAbusive: false };
+
+  const compact = normalized.replace(/\s+/g, "");
+  const directPhrases = [
+    "fuck judge", "fuck the judge", "scheiss judge", "drecks judge",
+    "dreckiger judge", "dummer judge", "blöder judge", "bloeder judge",
+    "judge ist dumm", "judge hat keine ahnung", "judge verpiss"
+  ];
+  for (const phrase of directPhrases) {
+    if (normalized.includes(phrase) || compact.includes(phrase.replace(/\s+/g, ""))) {
+      return { isAbusive: true, reason: `Direkte Beleidigung/Angriff gegen den JUDGE erkannt („${phrase}“).` };
+    }
+  }
+
+  const mentionsJudge = /\b(judge|devil\s*judge|admin|moderator|betreiber)\b/.test(normalized) || compact.includes("judge");
+  const abuseTerms = [
+    "arschloch", "oaschloch", "vollidiot", "idiot", "trottel", "trottl",
+    "volltrottel", "depp", "deppat", "wappler", "wichser", "wixer",
+    "hurensohn", "missgeburt", "fotze", "bastard", "verpiss",
+    "umbringen", "toeten", "töten", "abstechen", "zusammenschlagen", "fick dich"
+  ];
+
+  for (const term of abuseTerms) {
+    if (!normalized.includes(term) && !compact.includes(term.replace(/\s+/g, ""))) continue;
+    const isSevere = [
+      "umbringen", "toeten", "töten", "abstechen", "zusammenschlagen",
+      "fick dich", "hurensohn", "missgeburt", "arschloch", "oaschloch", "wichser", "fotze"
+    ].includes(term);
+
+    if (mentionsJudge || isSevere) {
+      return {
+        isAbusive: true,
+        reason: mentionsJudge
+          ? `Beleidigung bzw. Angriff gegen den JUDGE erkannt („${term}“).`
+          : `Schwere Beschimpfung / Drohung erkannt („${term}“).`,
+      };
+    }
+  }
+  return { isAbusive: false };
+}
+
+interface UserRow {
+  id: string; email: string; username: string; password_hash: string;
+  email_verified: boolean; display_name: string; role: string; birth_date: string;
+  group_id: string; auto_locked: boolean; auto_lock_reason: string; auto_locked_at: string;
+  judge_red_star: boolean; judge_red_star_reason: string; judge_red_star_at: string;
+  created_at: Date | string;
+}
+
+function mapAuthUser(row: UserRow): AuthSessionUser {
+  return { id: row.id, email: row.email, username: row.username || undefined, emailVerified: row.email_verified };
+}
+
+function mapAppUser(row: UserRow): AppUser | null {
+  if (!row.role) return null;
+  return {
+    id: row.id, email: row.email, displayName: row.display_name || row.username || "Mitglied",
+    role: row.role as UserRole, birthDate: row.birth_date || undefined, groupId: row.group_id || undefined,
+    createdAt: toIso(row.created_at), autoLocked: row.auto_locked,
+    autoLockReason: row.auto_lock_reason || undefined, autoLockedAt: row.auto_locked_at || undefined,
+    judgeRedStar: row.judge_red_star, judgeRedStarReason: row.judge_red_star_reason || undefined,
+    judgeRedStarAt: row.judge_red_star_at || undefined,
+  };
+}
+
+async function createSession(userId: string): Promise<string> {
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashToken(rawToken);
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await db.exec`
+    INSERT INTO user_sessions (token_hash, user_id, expires_at)
+    VALUES (${tokenHash}, ${userId}, ${expiresAt}::timestamptz)
+  `;
+  return rawToken;
+}
+
+async function requireSession(authorization?: string): Promise<{ userRow: UserRow; tokenHash: string }> {
+  await ensureSchema();
+  if (!authorization || !authorization.startsWith("Bearer ")) {
+    throw APIError.unauthenticated("Bitte melde dich zuerst an.");
+  }
+  const rawToken = authorization.slice("Bearer ".length).trim();
+  if (!rawToken) throw APIError.unauthenticated("Ungültiges Sitzungs-Token.");
+  const tokenHash = hashToken(rawToken);
+  const session = await db.queryRow<{ user_id: string }>`
+    SELECT user_id FROM user_sessions WHERE token_hash = ${tokenHash} AND expires_at > NOW()
+  `;
+  if (!session) throw APIError.unauthenticated("Sitzung abgelaufen. Bitte erneut anmelden.");
+  const userRow = await db.queryRow<UserRow>`SELECT * FROM app_users WHERE id = ${session.user_id}`;
+  if (!userRow) throw APIError.unauthenticated("Benutzerkonto wurde nicht gefunden.");
+  return { userRow, tokenHash };
+}
+
+function requireCompletedUser(userRow: UserRow): AppUser {
+  const appUser = mapAppUser(userRow);
+  if (!appUser) {
+    throw APIError.permissionDenied("Bitte schließe zuerst deine Registrierung als Veranstalter oder Gruppe ab.");
+  }
+  return appUser;
+}
+
+function requireJudge(userRow: UserRow): AppUser {
+  const appUser = requireCompletedUser(userRow);
+  if (appUser.role !== "super_admin") {
+    throw APIError.permissionDenied("Zugriff verweigert: Nur der JUDGE hat diese Berechtigung.");
+  }
+  return appUser;
+}
+
+  interface GroupRow {
   id: string; name: string; country: string; origin_city: string; origin_district: string;
   federal_state: string; founded_year: number; lat: number; lng: number; description: string;
   leader_name: string; logo_url: string; banner_url: string; owner_user_id: string;
