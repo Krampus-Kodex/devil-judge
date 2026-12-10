@@ -124,30 +124,3 @@ export const removeRunParticipant = api<{ authorization?: Header<"Authorization"
     return { participantGroupIds: await getParticipantIds(runId) };
   }
 );
-
-export const updateRun = api<{
-  authorization?: Header<"Authorization">; runId: string; title?: string; dateTime?: string;
-  country?: string; city?: string; district?: string; federalState?: string;
-  lat?: number; lng?: number; streetOrVenue?: string; description?: string; eventCategory?: string;
-}, { run: KrampusRun }>(
-  { expose: true, method: "PATCH", path: "/api/runs/:runId" },
-  async (req) => {
-    const { userRow } = await requireSession(req.authorization);
-    const currentUser = requireCompletedUser(userRow);
-    const existing = await db.queryRow<RunRow>`SELECT * FROM krampus_runs WHERE id = ${req.runId}`;
-    if (!existing) throw APIError.notFound("Veranstaltung nicht gefunden.");
-
-    const isJudge = currentUser.role === "super_admin";
-    const isOwner = existing.organizer_user_id === currentUser.id || (existing.organizer_group_id !== "" && existing.organizer_group_id === currentUser.groupId);
-    if (!isJudge && !isOwner) throw APIError.permissionDenied("Keine Berechtigung zum Bearbeiten.");
-
-    const title = req.title !== undefined ? req.title.trim().slice(0, 160) : existing.title;
-    const dateTime = req.dateTime !== undefined ? req.dateTime.trim().slice(0, 64) : existing.date_time;
-    const country = req.country !== undefined ? req.country.trim().slice(0, 80) : existing.country;
-    const city = req.city !== undefined ? req.city.trim().slice(0, 100) : existing.city;
-    const district = req.district !== undefined ? req.district.trim().slice(0, 100) : existing.district;
-    const federalState = req.federalState !== undefined ? req.federalState.trim().slice(0, 100) : existing.federal_state;
-    const lat = Number.isFinite(req.lat) ? Number(req.lat) : existing.lat;
-    const lng = Number.isFinite(req.lng) ? Number(req.lng) : existing.lng;
-    const streetOrVenue = req.streetOrVenue !== undefined ? req.streetOrVenue.trim().slice(0, 200) : existing.street_or_venue;
-    const description = req.description !== undefined ? req.description.trim().slice(0, 2000) : existing.description;
