@@ -124,6 +124,7 @@ export const removeRunParticipant = api<{ authorization?: Header<"Authorization"
     return { participantGroupIds: await getParticipantIds(runId) };
   }
 );
+
 export const updateRun = api<{
   authorization?: Header<"Authorization">; runId: string; title?: string; dateTime?: string;
   country?: string; city?: string; district?: string; federalState?: string;
@@ -136,9 +137,9 @@ export const updateRun = api<{
     const existing = await db.queryRow<RunRow>`SELECT * FROM krampus_runs WHERE id = ${req.runId}`;
     if (!existing) throw APIError.notFound("Veranstaltung nicht gefunden.");
 
-    const isJudgeOrMod = currentUser.role === "super_admin" || currentUser.role === "co_judge";
+    const isJudge = currentUser.role === "super_admin";
     const isOwner = existing.organizer_user_id === currentUser.id || (existing.organizer_group_id !== "" && existing.organizer_group_id === currentUser.groupId);
-    if (!isJudgeOrMod && !isOwner) throw APIError.permissionDenied("Keine Berechtigung zum Bearbeiten dieser Veranstaltung.");
+    if (!isJudge && !isOwner) throw APIError.permissionDenied("Keine Berechtigung zum Bearbeiten.");
 
     const title = req.title !== undefined ? req.title.trim().slice(0, 160) : existing.title;
     const dateTime = req.dateTime !== undefined ? req.dateTime.trim().slice(0, 64) : existing.date_time;
@@ -150,35 +151,3 @@ export const updateRun = api<{
     const lng = Number.isFinite(req.lng) ? Number(req.lng) : existing.lng;
     const streetOrVenue = req.streetOrVenue !== undefined ? req.streetOrVenue.trim().slice(0, 200) : existing.street_or_venue;
     const description = req.description !== undefined ? req.description.trim().slice(0, 2000) : existing.description;
-    const eventCategory = req.eventCategory !== undefined ? req.eventCategory.trim().slice(0, 80) : (existing.event_category || "Krampuslauf");
-
-    assertValidBrauchtumEvent(title, description, eventCategory);
-
-    await db.exec`
-      UPDATE krampus_runs
-      SET title = ${title}, date_time = ${dateTime}, country = ${country}, city = ${city},
-          district = ${district}, federal_state = ${federalState}, lat = ${lat}, lng = ${lng},
-          street_or_venue = ${streetOrVenue}, description = ${description}, event_category = ${eventCategory}
-      WHERE id = ${req.runId}
-    `;
-    const updated = await db.queryRow<RunRow>`SELECT * FROM krampus_runs WHERE id = ${req.runId}`;
-    return { run: mapRun(updated!, await getParticipantIds(req.runId)) };
-  }
-);
-
-export const deleteRun = api<{ authorization?: Header<"Authorization">; runId: string }, { ok: boolean }>(
-  { expose: true, method: "DELETE", path: "/api/runs/:runId" },
-  async ({ authorization, runId }) => {
-    const { userRow } = await requireSession(authorization);
-    const currentUser = requireCompletedUser(userRow);
-    const existing = await db.queryRow<RunRow>`SELECT * FROM krampus_runs WHERE id = ${runId}`;
-    if (!existing) throw APIError.notFound("Veranstaltung nicht gefunden.");
-
-    const isJudgeOrMod = currentUser.role === "super_admin" || currentUser.role === "co_judge";
-    const isOwner = existing.organizer_user_id === currentUser.id || (existing.organizer_group_id !== "" && existing.organizer_group_id === currentUser.groupId);
-    if (!isJudgeOrMod && !isOwner) throw APIError.permissionDenied("Keine Berechtigung zum Löschen dieser Veranstaltung.");
-
-    await db.exec`DELETE FROM krampus_runs WHERE id = ${runId}`;
-    return { ok: true };
-  }
-);
