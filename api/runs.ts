@@ -35,6 +35,33 @@ function assertValidBrauchtumEvent(title: string, description: string, category?
   }
 }
 
+function calcSimilarity(a: string, b: string): number {
+  const s1 = a.toLowerCase().replace(/[^a-z0-9äöüß]/g, "");
+  const s2 = b.toLowerCase().replace(/[^a-z0-9äöüß]/g, "");
+  if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+  const longer = s1.length >= s2.length ? s1 : s2;
+  const shorter = s1.length >= s2.length ? s2 : s1;
+  const costs = new Array<number>(shorter.length + 1);
+  for (let i = 0; i <= longer.length; i++) {
+    let lastValue = i;
+    for (let j = 0; j <= shorter.length; j++) {
+      if (i === 0) {
+        costs[j] = j;
+      } else if (j > 0) {
+        let newValue = costs[j - 1];
+        if (longer.charAt(i - 1) !== shorter.charAt(j - 1)) {
+          newValue = Math.min(Math.min(newValue, lastValue), costs[j]) + 1;
+        }
+        costs[j - 1] = lastValue;
+        lastValue = newValue;
+      }
+    }
+    if (i > 0) costs[shorter.length] = lastValue;
+  }
+  return (longer.length - costs[shorter.length]) / longer.length;
+}
+
 export const listRuns = api<void, { runs: KrampusRun[] }>(
   { expose: true, method: "GET", path: "/api/runs" },
   async () => {
@@ -62,7 +89,7 @@ export const createRun = api<{
     const isJudgeOrMod = currentUser.role === "super_admin" || currentUser.role === "co_judge";
 
     if (currentUser.role === "member") throw APIError.permissionDenied("Normale Mitglieder können keine eigenen Läufe anlegen.");
-    if (currentUser.autoLocked) throw APIError.permissionDenied("Konto durch JUDGE-Auto-Schutz gesperrt.");
+    if (currentUser.autoLocked) throw APIError.permissionDenied("Konto durch Sicherheits-Schutz gesperrt.");
 
     const title = (req.title ?? "").trim() || (isJudgeOrMod ? "Krampus- / Perchtenlauf" : "");
     const dateTime = (req.dateTime ?? "").trim() || (isJudgeOrMod ? new Date().toISOString().slice(0, 16) : "");
@@ -74,7 +101,20 @@ export const createRun = api<{
     }
     assertValidBrauchtumEvent(title, req.description ?? "", req.eventCategory);
 
-    let organizerName = isJudgeOrMod ? "JUDGE" : currentUser.displayName;
+    // 85%-Dubletten-Schutz für Veranstaltungen
+    const datePart = dateTime.slice(0, 10);
+    const newSignature = `${datePart}|${city}|${title}|${req.streetOrVenue ?? ""}`;
+    for await (const ex of db.query<RunRow>`SELECT * FROM krampus_runs`) {
+      const exDatePart = (ex.date_time || "").slice(0, 10);
+      const exSignature = `${exDatePart}|${ex.city}|${ex.title}|${ex.street_or_venue}`;
+      const overallSim = calcSimilarity(newSignature, exSignature);
+      const sameDayAndPlace = datePart && exDatePart === datePart && calcSimilarity(city, ex.city) >= 0.85 && calcSimilarity(title, ex.title) >= 0.7;
+      if (overallSim >= 0.85 || sameDayAndPlace) {
+        throw APIError.alreadyExists(`Doppelter Eintrag blockiert: Diese Veranstaltung („${ex.title}“ in ${ex.city} am ${exDatePart}) ist bereits vorhanden.`);
+      }
+    }
+
+    let organizerName = isJudgeOrMod ? "Admin" : currentUser.displayName;
     if (!isJudgeOrMod && currentUser.groupId) {
       const grp = await fetchGroupById(currentUser.groupId);
       if (grp?.moderation.status === "banned") throw APIError.permissionDenied("Gesperrte Gruppen können keine Läufe anlegen.");
@@ -107,7 +147,11 @@ export const addRunParticipant = api<{ authorization?: Header<"Authorization">; 
     const { userRow } = await requireSession(authorization);
     const currentUser = requireCompletedUser(userRow);
     const group = await fetchGroupById(groupId);
-    if (!group || (!["super_admin", "co_judge"].includes(currentUser.role) && group.ownerUserId !== currentUser.id && currentUser.groupId !== groupId)) throw APIError.permissionDenied("Keine Berechtigung.");
+    const run = await db.queryRow<{ organizer_user_id: string }>`SELECT organizer_user_id FROM krampus_runs WHERE id = ${runId}`;
+    const isAdmin = ["super_admin", "co_judge"].includes(currentUser.role);
+    const isRunOrganizer = run?.organizer_user_id === currentUser.id;
+    const isGroupOwner = group && (group.ownerUserId === currentUser.id || currentUser.groupId === groupId);
+    if (!group || (!isAdmin && !isRunOrganizer && !isGroupOwner)) throw APIError.permissionDenied("Keine Berechtigung.");
     await db.exec`INSERT INTO run_participants (run_id, group_id) VALUES (${runId}, ${groupId}) ON CONFLICT DO NOTHING`;
     return { participantGroupIds: await getParticipantIds(runId) };
   }
@@ -119,8 +163,7 @@ export const removeRunParticipant = api<{ authorization?: Header<"Authorization"
     const { userRow } = await requireSession(authorization);
     const currentUser = requireCompletedUser(userRow);
     const group = await fetchGroupById(groupId);
-    if (!group || (!["super_admin", "co_judge"].includes(currentUser.role) && group.ownerUserId !== currentUser.id && currentUser.groupId !== groupId)) throw APIError.permissionDenied("Keine Berechtigung.");
-    await db.exec`DELETE FROM run_participants WHERE run_id = ${runId} AND group_id = ${groupId}`;
-    return { participantGroupIds: await getParticipantIds(runId) };
-  }
-);
+    const run = await db.queryRow<{ organizer_user_id: string }>`SELECT organizer_user_id FROM krampus_runs WHERE id = ${runId}`;
+    const isAdmin = ["super_admin", "co_judge"].includes(currentUser.role);
+    const isRunOrganizer = run?.organizer_user_id === currentUser.id;
+    const isGroupOwner = group && (group.ownerUserId === currentUser.id || currentUser.groupId === groupId);
