@@ -166,3 +166,8 @@ export const removeRunParticipant = api<{ authorization?: Header<"Authorization"
     const isAdmin = ["super_admin", "co_judge"].includes(currentUser.role);
     const isRunOrganizer = run?.organizer_user_id === currentUser.id;
     const isGroupOwner = group && (group.ownerUserId === currentUser.id || currentUser.groupId === groupId);
+ if (!group || (!isAdmin && !isRunOrganizer && !isGroupOwner)) throw APIError.permissionDenied("Keine Berechtigung.");
+    await db.exec`DELETE FROM run_participants WHERE run_id = ${runId} AND group_id = ${groupId}`;
+    return { participantGroupIds: await getParticipantIds(runId) };
+  }
+);
