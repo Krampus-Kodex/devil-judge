@@ -101,7 +101,6 @@ export const createRun = api<{
     }
     assertValidBrauchtumEvent(title, req.description ?? "", req.eventCategory);
 
-    // 85%-Dubletten-Schutz für Veranstaltungen
     const datePart = dateTime.slice(0, 10);
     const newSignature = `${datePart}|${city}|${title}|${req.streetOrVenue ?? ""}`;
     for await (const ex of db.query<RunRow>`SELECT * FROM krampus_runs`) {
